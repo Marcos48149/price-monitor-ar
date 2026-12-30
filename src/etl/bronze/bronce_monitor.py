@@ -13,24 +13,6 @@
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC DROP TABLE IF EXISTS bootcamp.bronze.tiendas_productos;
-# MAGIC
-# MAGIC -- Crear tabla leyendo el json 
-# MAGIC CREATE OR REPLACE TABLE bootcamp.bronze.tiendas_productos AS
-# MAGIC SELECT *,
-# MAGIC        current_timestamp()  AS fecha_carga,
-# MAGIC        _metadata.file_name  AS archivo_origen,
-# MAGIC        _metadata.file_path  AS ruta_origen
-# MAGIC FROM read_files(
-# MAGIC   '/Volumes/bootcamp/landing/price_monitor/dash.jsonl',
-# MAGIC   format => 'json'
-# MAGIC );
-# MAGIC
-# MAGIC
-
-# COMMAND ----------
-
-# MAGIC %sql
 # MAGIC DESCRIBE bootcamp.bronze.tiendas_productos 
 
 # COMMAND ----------
