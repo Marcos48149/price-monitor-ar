@@ -109,3 +109,20 @@ tiendas:
         session.get.side_effect = [Mock(status_code=200, json=lambda: [{}]*50), Mock(status_code=503)]
         with patch.object(s.time, "sleep"), self.assertRaises(RuntimeError):
             s._vtex_legacy(session, "https://a.invalid", "a", 0)
+
+
+class DatabricksScript(unittest.TestCase):
+    def test_red_sin_file(self):
+        # El directorio de trabajo y el del script son distintos.
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "scraper.py"
+            script.write_bytes(Path(s.__file__).read_bytes())
+            script.with_name("stores.yaml").write_text(
+                "tiendas: [{nombre: Opensports, url: https://test.invalid}]", encoding="utf8"
+            )
+            args = [str(script), "--entorno", "databricks", "--modo", "red",
+                    "--tiendas", "opensports"]
+            with patch("sys.argv", args), patch("requests.get") as get:
+                exec(compile(script.read_bytes(), str(script), "exec"), {"__name__": "__main__"})
+                get.assert_called_once()
+                self.assertEqual(get.call_args.args[0], "https://test.invalid")
