@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.bak
+*.bak2
+output/
+*.db
+landing/
+.testdeps/
+.databricks/
+.env
+.databrickscfg
