@@ -1,47 +1,37 @@
-# Términos de búsqueda. Son solo "puertas de entrada" al catálogo de cada tienda:
-# cuantos más agregues (marcas, categorías), más productos se extraen.
-# NO se filtra nada acá: la limpieza y el matching los hacés vos en SQL.
-marcas:
-  - adidas
-  - nike
-  - puma
-  - zapatillas
-  - running
-
-# Tiendas. Solo "url" es obligatorio; la plataforma se detecta sola.
-# Cada tienda puede traer sus propias "marcas" (reemplazan a la lista general).
+# Orden de procesamiento del lote. El nombre determina la carpeta en Landing.
+marcas: [adidas, nike, puma, zapatillas, running]
 tiendas:
-  #- nombre: Sportline
-   # url: https://www.sportline.com.ar
-
   - nombre: Opensports
     url: https://www.opensports.com.ar
-
-  #- nombre: Dexter
-   # url: https://www.dexter.com.ar
-
- # - nombre: Moov
-  #  url: https://www.moov.com.ar
-
-  
-
-  # Plataforma propia (no es VTEX/Shopify/etc.): se configura a mano.
-  # Los listados por marca usan códigos: AD=adidas, NI=nike, PU=puma, ON=on running,
-  # UA=under armour, TO=topper, RE=reebok, SAL=salomon
-  #- nombre: Digital Sport
-   # url: https://www.digitalsport.com.ar
-   # plataforma: generico
-   # search_url: https://www.digitalsport.com.ar/sport78/prods/?brand={q}
-    #paginacion: "&page={n}"   # confirmado: 40 productos por página, &page=2 no repite
-   # selectores:               # cada producto es <a class="product" data-sku=... data-price=...>
-    #  card: "a.product"
-     # nombre: "h3"
-     # marca: ".brand"
-     # precio: ".precio"
-     # precio_lista: ".precio_antes span"
-    #marcas: ["AD", "NI", "PU", "ON", "UA", "TO", "RE"]   # entre comillas: sin ellas YAML lee ON como true
-
-  # Si la URL de búsqueda no es la estándar, indicala ({q} = término):
-  # - nombre: Tienda X
-  #   url: https://www.tiendax.com.ar
-  #   search_url: https://www.tiendax.com.ar/search/?q={q}
+    plataforma: magento
+  - nombre: Dash
+    url: https://www.dashdeportes.com.ar
+    plataforma: vtex
+  - nombre: Dexter
+    url: https://www.dexter.com.ar
+    plataforma: sfcc
+  - nombre: Digital Sport
+    url: https://www.digitalsport.com.ar
+    plataforma: generico
+    listado_http: true
+    search_url: https://www.digitalsport.com.ar/sport78/prods/?brand={q}
+    paginacion: "&page={n}"
+    selectores:
+      card: "a.product"
+      nombre: "h3"
+      marca: ".brand"
+      precio: ".precio"
+      precio_lista: ".precio_antes span"
+    marcas: ["AD", "NI", "PU", "ON", "UA", "TO", "RE"]
+  - nombre: Solo Deportes
+    url: https://www.solodeportes.com.ar
+    plataforma: magento
+  - nombre: Sporting
+    url: https://www.sporting.com.ar
+    plataforma: vtex
+  - nombre: Sportline
+    url: https://www.sportline.com.ar
+    plataforma: vtex
+  - nombre: Stock Center
+    url: https://www.stockcenter.com.ar
+    plataforma: sfcc
