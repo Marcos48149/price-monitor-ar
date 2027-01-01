@@ -1084,7 +1084,8 @@ def run(config_path, max_items, headful, detalle, max_detalle, salida,
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Extractor crudo de catálogos (Landing)")
-    ap.add_argument("--config", default=Path(__file__).with_name("stores.yaml"))
+    # Databricks usa exec sin __file__, pero compile conserva la ruta del script.
+    ap.add_argument("--config", default=Path(run.__code__.co_filename).with_name("stores.yaml"))
     ap.add_argument("--max", type=int, default=0, help="tope de productos por tienda y consulta (0 = todos)")
     ap.add_argument("--headful", action="store_true", help="mostrar el navegador")
     ap.add_argument("--detalle", action="store_true",
