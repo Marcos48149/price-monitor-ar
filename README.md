@@ -1,4 +1,4 @@
-﻿# price-monitor-ar
+# price-monitor-ar
 
 El proyecto compara precios de tiendas deportivas argentinas. La extracción escribe en Landing. Las consultas exploratorias y los objetos del Lakehouse se organizan según las [convenciones](docs/CONVENCIONES.md).
 
@@ -19,29 +19,38 @@ Las pruebas simulan tiendas y almacenamiento. Si una tienda requiere navegador, 
 .\.venv\Scripts\python.exe src/extraction/scraper.py --tiendas opensports --max 1 --salida landing/ensayo
 ~~~
 
-Solo Opensports está activa en [stores.yaml](src/extraction/stores.yaml). El límite se aplica por consulta, incluida la de control.
+Las ocho tiendas están activas en [stores.yaml](src/extraction/stores.yaml). El límite se aplica por consulta, incluida la de control.
 
-## Configuración manual en Databricks
+## Operación de Landing
 
-Una vez publicada la rama, configurá el Job price_monitor_extraction desde Jobs & Pipelines. Elegí Git remoto, este repositorio y la rama publicada. Usá main después de integrar los cambios.
+El Job price_monitor_extraction usa GitHub main y la tarea Serverless 01_scraping_ecommerce. Antes del primer Run now, integrar la rama feature/landing-ocho-tiendas en main y sincronizar la carpeta Git de Databricks. El script nuevo reconoce --job-run-id. El entorno v6 usa el requirements.txt de la carpeta Git del Workspace.
 
-- Creá la tarea 01_scraping_ecommerce de tipo Python script con la ruta relativa `src/extraction/scraper.py`.
-- Elegí Serverless y agregá al entorno las dependencias de [requirements.txt](src/extraction/requirements.txt) aplicables a Linux. Playwright requiere además Chromium y sus bibliotecas para las consultas con navegador. Verificá su disponibilidad antes de depender de esa ruta.
-- Mantené la programación pausada. Probá cada juego de parámetros por separado y revisá los logs antes de avanzar.
+El horario diario de las 06:00 de Buenos Aires queda pausado. El Job ejecuta un único scraper secuencial. Usa detalle completo donde el conector lo admite. VTEX y Shopify conservan la respuesta de catálogo. Los topes internos de paginación siguen vigentes.
 
-~~~json
-["--entorno","databricks","--modo","red","--tiendas","opensports"]
+| Parámetro del Job | Valor inicial | Uso |
+|---|---|---|
+| tiendas | todas | También admite nombres separados por coma, por ejemplo dexter,stockcenter |
+| limite | 0 | Sin recorte adicional por búsqueda |
+| max_detalle | 0 | Sin recorte adicional por tienda |
+| salida | /Volumes/bootcamp/landing/price_monitor | Raíz de producción |
+| nivel | INFO | Nivel de logging |
+
+Un fallo por tienda permite continuar con la siguiente y al final se informa error parcial o total. Hay un reintento de la tarea completa después de dos minutos. Puede producir otro lote con el mismo job_run_id. Para repetir solo tiendas específicas en una nueva ejecución manual, cambiar el parámetro tiendas para esa ejecución.
+
+La primera línea de inicio en los logs incluye el lote y el job_run_id. El resumen al finalizar está en _corridas/corrida_YYYYMMDD_HHMMSS_IDLOTE.json. Incluye las rutas de archivos exitosos, conteos por consulta, tiempos y errores. Si se interrumpe el proceso antes del cierre, buscar el lote en los logs y revisar las marcas por tienda. Cada JSONL mantiene corrida_id y las 15 columnas originales.
+
+Consulta opcional desde SQL para localizar lotes sin abrir los archivos de productos, una vez finalizada la primera corrida:
+
+~~~sql
+SELECT job_run_id, id_lote, corrida_id, fecha_ingesta, estado, total
+FROM read_files(
+  '/Volumes/bootcamp/landing/price_monitor/_corridas/corrida_*.json',
+  format => 'json', multiLine => true
+)
+ORDER BY fecha_ingesta DESC;
 ~~~
 
-~~~json
-["--entorno","databricks","--modo","escritura"]
-~~~
-
-~~~json
-["--entorno","databricks","--modo","extraer","--tiendas","opensports","--max","1","--salida","/Volumes/bootcamp/landing/price_monitor/_ensayo"]
-~~~
-
-La primera prueba consulta la portada. La segunda escribe y verifica un archivo de texto en _pruebas usando la identidad del Job. La tercera guarda una muestra aislada. La ejecución real requiere acceso a la red, lectura y escritura en el Volume y autenticación del SDK.
+Los ocho históricos originales siguen en la raíz por compatibilidad con los notebooks. _historico_inicial/indice.json referencia sus ubicaciones y tamaños. Excluir también _ensayo, _pruebas y _corridas de la ingesta de productos. Las carpetas por fecha se crean al publicar cada tienda.
 
 ## Contrato de Landing
 

@@ -51,6 +51,23 @@ tiendas:
             self.assertEqual(asyncio.run(tarea())["estado"], "ok")
             browser.assert_called_once()
 
+    def test_ocho_tiendas(self):
+        self.cfg = Path(s.__file__).with_name("stores.yaml")
+        html = '<a href="/uno" class="product"><h3>Uno</h3><span class="precio">$10</span></a>'
+        with patch.object(s, "try_magento", return_value=[self.p]), \
+             patch.object(s, "try_sfcc", return_value=[self.p]), \
+             patch.object(s.requests.Session, "get", return_value=Mock(text=html)), \
+             patch.object(s, "Renderer") as browser:
+            meta = self.ejecutar(job_run_id="123")
+        browser.assert_not_called()
+        self.assertEqual(meta["estado"], "ok")
+        self.assertEqual(meta["job_run_id"], "123")
+        paths = list(self.out.rglob("*.jsonl"))
+        self.assertEqual(len(paths), 8)
+        self.assertEqual({p.parent.parent.name for p in paths},
+                         set("opensports dash dexter digitalsport solodeportes sporting sportline stockcenter".split()))
+        self.assertTrue(all(p.stem.endswith(meta["id_lote"]) for p in paths))
+
     def test_lotes(self):
         uno = self.ejecutar()
         archivos = list(self.out.rglob("*.jsonl"))

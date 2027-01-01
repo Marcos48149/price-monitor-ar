@@ -352,6 +352,18 @@ def candidate_links(html, base, extra_pattern=None):
     return links
 
 
+class ListadoHTTP:
+    """Lee páginas con tarjetas HTML sin requerir Chromium en Serverless."""
+
+    def __init__(self, session):
+        self.session = session
+
+    def get(self, url):
+        respuesta = self.session.get(url, headers={"Accept": "text/html"}, timeout=25)
+        respuesta.raise_for_status()
+        return respuesta.text
+
+
 def scrape_generic(store, query, renderer, max_items, plat=None):
     base = store["url"].rstrip("/")
     default_tpl = {
@@ -379,9 +391,10 @@ def scrape_generic(store, query, renderer, max_items, plat=None):
     prods = listado(html, url)
     if prods or store.get("selectores"):
         pag = store.get("paginacion")  # ej: "&page={n}"
-        if pag:
+        if pag and prods and len(prods) < fetch_cap(max_items):
             vistos = {p["url"] for p in prods}
             for n in range(2, 101):
+                time.sleep(0.5)
                 h = renderer.get(url + pag.replace("{n}", str(n)))
                 nuevos = [p for p in listado(h, url) if p["url"] not in vistos] if h else []
                 if not nuevos:
@@ -921,7 +934,7 @@ def publicar(raiz, remoto, relativo: Path, escribir):
     return resultado, ruta
 
 
-def procesar(stores, extraer, salida, remoto, lote, inicio):
+def procesar(stores, extraer, salida, remoto, lote, inicio, job_run_id=None):
     corrida = f"{inicio:%Y%m%d_%H%M%S}_{lote}"
     resumen = []
     for store in stores:
@@ -950,7 +963,7 @@ def procesar(stores, extraer, salida, remoto, lote, inicio):
     errores = sum(t["estado"] == "error" for t in resumen)
     estado = "ok" if not errores else ("error_total" if errores == len(stores) else "error_parcial")
     fin = ahora()
-    meta = dict(corrida_id=corrida, id_lote=lote, fecha_ingesta=inicio.isoformat(),
+    meta = dict(corrida_id=corrida, id_lote=lote, job_run_id=job_run_id, fecha_ingesta=inicio.isoformat(),
                 fin=fin.isoformat(), segundos=(fin-inicio).total_seconds(), estado=estado,
                 total=sum(t["registros"] for t in resumen), tiendas=resumen)
     logging.info("Fin lote=%s estado=%s fin=%s segundos=%.2f registros=%d",
@@ -961,8 +974,8 @@ def procesar(stores, extraer, salida, remoto, lote, inicio):
 
 
 def run(config_path, max_items, headful, detalle, max_detalle, salida,
-        tiendas="todas", remoto=None):
-    args = (config_path, max_items, headful, detalle, max_detalle, salida, tiendas, remoto)
+        tiendas="todas", remoto=None, job_run_id=None):
+    args = (config_path, max_items, headful, detalle, max_detalle, salida, tiendas, remoto, job_run_id)
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -975,9 +988,9 @@ def run(config_path, max_items, headful, detalle, max_detalle, salida,
 
 
 def _run_sync(config_path, max_items, headful, detalle, max_detalle, salida,
-        tiendas="todas", remoto=None):
+        tiendas="todas", remoto=None, job_run_id=None):
     inicio, lote = ahora(), uuid4().hex[:8]
-    logging.info("Inicio lote=%s fecha=%s", lote, inicio)
+    logging.info("Inicio lote=%s fecha=%s job_run_id=%s", lote, inicio, job_run_id)
     cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8-sig"))
     stores = seleccionar(cfg, tiendas)
     _shopify_cache.clear()
@@ -1005,15 +1018,15 @@ def _run_sync(config_path, max_items, headful, detalle, max_detalle, salida,
 
     def fetch(store, base, plat, q, es_control):
         prods, fuente = None, plat
-        if plat == "sfcc":
+        if store.get("listado_http") and store.get("selectores"):
+            prods = scrape_generic(store, q, ListadoHTTP(session), max_items, plat)
+            fuente = f"{plat}/html"
+        elif plat == "sfcc":
             prods = try_sfcc(session, base, q, max_items)
         elif plat == "tiendanube":
             prods = try_tiendanube(session, base, q, max_items)
         elif plat == "magento":
             prods = try_magento(session, base, q, max_items)
-            # El t?rmino de control est? dise?ado para no tener coincidencias.
-            if es_control and prods == []:
-                return prods, fuente
         elif plat in ("vtex", "desconocida"):
             prods = try_vtex(session, base, q, max_items)
             if prods is not None:
@@ -1022,6 +1035,9 @@ def _run_sync(config_path, max_items, headful, detalle, max_detalle, salida,
             prods = try_shopify(session, base, q, max_items)
             if prods is not None:
                 fuente = "shopify"
+        # Una búsqueda de control sin coincidencias es válida.
+        if es_control and prods == []:
+            return prods, fuente
         if prods is None or (not prods and fuente not in ("vtex", "shopify")):
             fuente = f"{plat}/navegador"
             rend = get_renderer()
@@ -1094,7 +1110,7 @@ def _run_sync(config_path, max_items, headful, detalle, max_detalle, salida,
         return dict(plataforma=plat, registros=n_tienda, por_consulta=por_consulta)
 
     try:
-        return procesar(stores, extraer, salida, remoto, lote, inicio)
+        return procesar(stores, extraer, salida, remoto, lote, inicio, job_run_id)
     finally:
         session.close()
         if state["renderer"]:
@@ -1112,6 +1128,7 @@ if __name__ == "__main__":
     ap.add_argument("--max-detalle", type=int, default=0, help="tope de páginas de detalle por tienda (0 = todas)")
     ap.add_argument("--salida", default=None)
     ap.add_argument("--entorno", choices=["local", "databricks", "externo"], default="local")
+    ap.add_argument("--job-run-id", help="ID de ejecución de Databricks para auditoría")
     ap.add_argument("--tiendas", default="todas")
     ap.add_argument("--volume", default=VOLUME, help="Destino remoto en modo externo")
     ap.add_argument("--perfil", help="Perfil CLI para ejecución externa")
@@ -1163,6 +1180,6 @@ if __name__ == "__main__":
                 logging.info("Prueba correcta %s", ruta)
             else:
                 meta = run(a.config, a.max, a.headful, a.detalle, a.max_detalle,
-                           raiz, a.tiendas, remoto)
+                           raiz, a.tiendas, remoto, a.job_run_id)
                 if meta["estado"] != "ok":
                     raise RuntimeError(meta["estado"])
