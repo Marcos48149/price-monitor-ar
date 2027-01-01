@@ -28,6 +28,29 @@ tiendas:
     def ejecutar(self, **kw):
         return s.run(self.cfg, 1, False, False, 0, self.out, **kw)
 
+    def test_control_magento_vacio(self):
+        self.cfg.write_text(self.cfg.read_text(encoding="utf8").replace("vtex", "magento"), encoding="utf8")
+        with patch.object(s, "try_magento", side_effect=[[], [self.p]]), patch.object(s, "Renderer") as browser:
+            meta = self.ejecutar(tiendas="opensports")
+            browser.assert_not_called()
+            self.assertEqual(meta["total"], 1)
+
+    def test_browser_con_loop_activo(self):
+        import asyncio
+
+        def sin_loop(*args):
+            with self.assertRaises(RuntimeError):
+                asyncio.get_running_loop()
+            return Mock()
+
+        async def tarea():
+            return self.ejecutar(tiendas="opensports")
+
+        self.cfg.write_text(self.cfg.read_text(encoding="utf8").replace("vtex", "magento"), encoding="utf8")
+        with patch.object(s, "try_magento", return_value=[]), patch.object(s, "Renderer", side_effect=sin_loop) as browser, patch.object(s, "scrape_generic", return_value=[self.p]):
+            self.assertEqual(asyncio.run(tarea())["estado"], "ok")
+            browser.assert_called_once()
+
     def test_lotes(self):
         uno = self.ejecutar()
         archivos = list(self.out.rglob("*.jsonl"))

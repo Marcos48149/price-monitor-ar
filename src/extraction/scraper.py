@@ -17,6 +17,8 @@ Uso:
 """
 
 import argparse
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 import tempfile
@@ -602,7 +604,8 @@ def _magento_graphql(session, base, query, max_items):
     while cp <= 100:
         try:
             r, data = _gql_post(session, base, gql, query, ps, cp)
-        except Exception:
+        except Exception as exc:
+            logging.warning("Magento GraphQL p?gina %s: %s: %s", cp, type(exc).__name__, exc)
             if cp == 1:
                 logging.warning("    · Magento GraphQL: no disponible, uso el listado HTML")
                 _magento_gql_off.add(base)
@@ -959,6 +962,20 @@ def procesar(stores, extraer, salida, remoto, lote, inicio):
 
 def run(config_path, max_items, headful, detalle, max_detalle, salida,
         tiendas="todas", remoto=None):
+    args = (config_path, max_items, headful, detalle, max_detalle, salida, tiendas, remoto)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        # Playwright s?ncrono debe abrirse, usarse y cerrarse en el mismo hilo sin loop activo.
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            return worker.submit(_run_sync, *args).result()
+    return _run_sync(*args)
+
+
+def _run_sync(config_path, max_items, headful, detalle, max_detalle, salida,
+        tiendas="todas", remoto=None):
     inicio, lote = ahora(), uuid4().hex[:8]
     logging.info("Inicio lote=%s fecha=%s", lote, inicio)
     cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8-sig"))
@@ -983,11 +1000,10 @@ def run(config_path, max_items, headful, detalle, max_detalle, salida,
                 state["renderer"] = Renderer(headful)
             except Exception as e:
                 state["renderer_error"] = e
-                logging.warning("  ! No se pudo abrir el navegador. Ejecutá: "
-                      "python -m playwright install chromium")
+                logging.warning("No se pudo iniciar Playwright: %s", e)
         return state["renderer"]
 
-    def fetch(store, base, plat, q):
+    def fetch(store, base, plat, q, es_control):
         prods, fuente = None, plat
         if plat == "sfcc":
             prods = try_sfcc(session, base, q, max_items)
@@ -995,6 +1011,9 @@ def run(config_path, max_items, headful, detalle, max_detalle, salida,
             prods = try_tiendanube(session, base, q, max_items)
         elif plat == "magento":
             prods = try_magento(session, base, q, max_items)
+            # El t?rmino de control est? dise?ado para no tener coincidencias.
+            if es_control and prods == []:
+                return prods, fuente
         elif plat in ("vtex", "desconocida"):
             prods = try_vtex(session, base, q, max_items)
             if prods is not None:
@@ -1007,7 +1026,7 @@ def run(config_path, max_items, headful, detalle, max_detalle, salida,
             fuente = f"{plat}/navegador"
             rend = get_renderer()
             if not rend:
-                raise RuntimeError("Chromium no disponible") from state["renderer_error"]
+                raise RuntimeError(f"Error de Playwright: {state['renderer_error']}") from state["renderer_error"]
             prods = scrape_generic(store, q, rend, max_items, plat)
         return prods, fuente
 
@@ -1023,7 +1042,7 @@ def run(config_path, max_items, headful, detalle, max_detalle, salida,
 
         for etiqueta, q in consultas:
             logging.info("Consulta %s", etiqueta)
-            prods, fuente = fetch(store, base, plat, q)
+            prods, fuente = fetch(store, base, plat, q, etiqueta == "__control__")
             if max_items:
                 prods = prods[:max_items]
             if fuente in ("vtex", "shopify"):
