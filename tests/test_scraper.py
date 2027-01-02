@@ -68,6 +68,41 @@ tiendas:
                          set("opensports dash dexter digitalsport solodeportes sporting sportline stockcenter".split()))
         self.assertTrue(all(p.stem.endswith(meta["id_lote"]) for p in paths))
 
+    def test_sfcc_control_vacio_sin_search(self):
+        sesion = Mock()
+        sesion.get.side_effect = [
+            Mock(text="/on/demandware.store/Sites-Test/es_AR/"),
+            Mock(status_code=200, text="<html></html>"),
+        ]
+        self.assertEqual(s.try_sfcc(sesion, "https://test.invalid", s.CONTROL_QUERY, 1), [])
+        self.assertEqual(sesion.get.call_count, 2)
+
+    def test_digital_solo_marcas(self):
+        cfg = Path(s.__file__).with_name("stores.yaml")
+        with patch.object(s, "scrape_generic", return_value=[self.p]) as listado:
+            meta = s.run(cfg, 1, False, False, 0, self.out, tiendas="digitalsport")
+        self.assertEqual(meta["total"], 7)
+        self.assertEqual([c.args[1] for c in listado.call_args_list],
+                         ["AD", "NI", "PU", "ON", "UA", "TO", "RE"])
+
+    def test_detalle_parcial(self):
+        self.cfg.write_text(self.cfg.read_text(encoding="utf8").replace("vtex", "magento"), encoding="utf8")
+        productos = [dict(self.p, url=f"https://test.invalid/{i}") for i in range(5)]
+        with patch.object(s, "try_magento", side_effect=[[], productos]), \
+             patch.object(s.requests.Session, "get", side_effect=[
+                 Mock(status_code=403), Mock(status_code=202), Mock(status_code=200, text="<title>ok</title>"),
+                 Mock(status_code=429)]), patch.object(s.time, "sleep"), patch.object(s, "Renderer") as browser:
+            meta = s.run(self.cfg, 0, False, True, 0, self.out, tiendas="opensports")
+        browser.assert_not_called()
+        tienda = meta["tiendas"][0]
+        self.assertEqual(meta["tiendas_con_detalle_incompleto"], ["Opensports"])
+        self.assertEqual(tienda["detalles_fallidos"], 3)
+        self.assertEqual(tienda["detalles_omitidos"], 1)
+        filas = [json.loads(l) for l in Path(tienda["archivo"]).read_text(encoding="utf8").splitlines()]
+        self.assertEqual(len(filas), 5)
+        self.assertIsNone(filas[0]["detalle"])
+        self.assertEqual(json.loads(filas[2]["detalle"])["title"], "ok")
+
     def test_lotes(self):
         uno = self.ejecutar()
         archivos = list(self.out.rglob("*.jsonl"))

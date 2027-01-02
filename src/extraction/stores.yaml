@@ -14,6 +14,7 @@ tiendas:
     url: https://www.digitalsport.com.ar
     plataforma: generico
     listado_http: true
+    control: false  # El filtro solo acepta códigos de marca válidos.
     search_url: https://www.digitalsport.com.ar/sport78/prods/?brand={q}
     paginacion: "&page={n}"
     selectores:
