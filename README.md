@@ -35,7 +35,16 @@ El horario diario de las 06:00 de Buenos Aires queda pausado. El Job ejecuta un 
 | salida | /Volumes/bootcamp/landing/price_monitor | Raíz de producción |
 | nivel | INFO | Nivel de logging |
 
-Un fallo por tienda permite continuar con la siguiente y al final se informa error parcial o total. Hay un reintento de la tarea completa después de dos minutos. Puede producir otro lote con el mismo job_run_id. Para repetir solo tiendas específicas en una nueva ejecución manual, cambiar el parámetro tiendas para esa ejecución.
+El Job tiene cero reintentos automáticos de la tarea completa. Los reintentos HTTP transitorios se mantienen. Si falla el catálogo de una tienda, no se publica su JSONL y se continúa con las demás. Para reprocesar solo las fallidas, crear una nueva ejecución manual con el parámetro tiendas limitado a sus nombres normalizados, separados por comas. Repair run de esta tarea puede volver a procesar todas las tiendas.
+
+El detalle es opcional. Si una ficha falla, el registro de catálogo se conserva con detalle nulo. El resumen por tienda registra detalles_solicitados, detalles_fallidos, detalles_omitidos, pausa_detalle y errores_detalle. Tras tres errores de detalle consecutivos o un HTTP 429 persistente, se suspenden detalles nuevos para esa tienda. Un lote ok puede tener tiendas_con_detalle_incompleto. La marca .ready confirma la publicación del archivo, no la cobertura de fichas.
+
+En Jobs & Pipelines → Runs → Details, copiar Job run ID. Para confirmar el reintento, revisar el selector de intentos y Launched by o consultar la CLI. El primer attempt_number es 0. En el log de cada Task run ID buscar Inicio lote para relacionarlo con los archivos. Un mismo Job run ID puede incluir reparaciones y varias tareas.
+
+~~~powershell
+databricks jobs get-run 1102968419758180 --include-history -p dev -o json
+databricks jobs get-run-output 387318070882969 -p dev -o json
+~~~
 
 La primera línea de inicio en los logs incluye el lote y el job_run_id. El resumen al finalizar está en _corridas/corrida_YYYYMMDD_HHMMSS_IDLOTE.json. Incluye las rutas de archivos exitosos, conteos por consulta, tiempos y errores. Si se interrumpe el proceso antes del cierre, buscar el lote en los logs y revisar las marcas por tienda. Cada JSONL mantiene corrida_id y las 15 columnas originales.
 

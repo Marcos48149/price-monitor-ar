@@ -491,6 +491,9 @@ def try_sfcc(session, base, query, max_items):
                f"?q={quote_plus(query)}&start={start}&sz={sz}")
         r = session.get(url, timeout=25, headers={"Accept": "text/html"})
         page = parse_sfcc_tiles(r.text, base) if r.status_code == 200 else []
+        if start == 0 and query == CONTROL_QUERY and r.status_code == 200 and not page:
+            # Una búsqueda sintética vacía no requiere consultar /search.
+            return []
         if not page and start == 0:
             # Fallback: página de búsqueda normal
             logging.warning(f"    · SFCC UpdateGrid: HTTP {r.status_code}, pruebo /search")
@@ -824,24 +827,15 @@ def marca_desde_detalle(d):
     return None
 
 
-def obtener_detalle(session, url, get_renderer=None):
-    """Entra a la página del producto y guarda TODO lo estructurado: JSON-LD y meta tags.
-    Si requests recibe 403/429 o falla la conexión (WAF tipo CloudFront), reintenta con el navegador."""
-    html, status, error = None, None, None
+def obtener_detalle(session, url):
+    """Los detalles son opcionales. No abrir un navegador ante una denegación HTTP."""
     try:
         r = session.get(url, timeout=25, headers={"Accept": "text/html"})
-        status = r.status_code
-        if status == 200:
-            html = r.text
-    except Exception as e:
-        error = str(e)
-    if html is None and get_renderer and (error or status in (403, 429)):
-        rend = get_renderer()
-        if rend:
-            html = rend.get(url, scroll=False) or None
-    if html is None:
-        logging.warning(f"    ! detalle sin HTML ({status or error}): {url}")
-        return {"error": error} if error else {"http": status}
+    except requests.RequestException as exc:
+        return {"error": type(exc).__name__}
+    if r.status_code != 200 or not r.text.strip():
+        return {"http": r.status_code, "error": "Respuesta sin detalle"}
+    html = r.text
     soup = BeautifulSoup(html, "html.parser")
     meta = {k: m.get("content") for m in soup.find_all("meta")
             for k in [m.get("property") or m.get("name") or m.get("itemprop")] if k and m.get("content")}
@@ -957,13 +951,17 @@ def procesar(stores, extraer, salida, remoto, lote, inicio, job_run_id=None):
             info["error"] = str(exc)
         fin = ahora()
         info.update(fin=fin.isoformat(), segundos=(fin-comienzo).total_seconds())
-        logging.info("Fin tienda %s", info)
+        logging.info("Fin tienda %s", {k: v for k, v in info.items() if k != "errores_detalle"})
         resumen.append(info)
 
     errores = sum(t["estado"] == "error" for t in resumen)
     estado = "ok" if not errores else ("error_total" if errores == len(stores) else "error_parcial")
+    advertencias = [t["tienda"] for t in resumen if t.get("detalles_fallidos")]
+    if advertencias:
+        logging.warning("Catálogo publicado con detalles incompletos: %s", advertencias)
     fin = ahora()
-    meta = dict(corrida_id=corrida, id_lote=lote, job_run_id=job_run_id, fecha_ingesta=inicio.isoformat(),
+    meta = dict(tiendas_con_detalle_incompleto=advertencias,
+                corrida_id=corrida, id_lote=lote, job_run_id=job_run_id, fecha_ingesta=inicio.isoformat(),
                 fin=fin.isoformat(), segundos=(fin-inicio).total_seconds(), estado=estado,
                 total=sum(t["registros"] for t in resumen), tiendas=resumen)
     logging.info("Fin lote=%s estado=%s fin=%s segundos=%.2f registros=%d",
@@ -981,7 +979,7 @@ def run(config_path, max_items, headful, detalle, max_detalle, salida,
     except RuntimeError:
         pass
     else:
-        # Playwright s?ncrono debe abrirse, usarse y cerrarse en el mismo hilo sin loop activo.
+        # Playwright síncrono debe abrirse, usarse y cerrarse en el mismo hilo sin loop activo.
         with ThreadPoolExecutor(max_workers=1) as worker:
             return worker.submit(_run_sync, *args).result()
     return _run_sync(*args)
@@ -1053,7 +1051,13 @@ def _run_sync(config_path, max_items, headful, detalle, max_detalle, salida,
         plat = forced if forced != "auto" else detect_platform(session, base)
         logging.info("Plataforma %s", plat)
 
-        consultas = [("__control__", CONTROL_QUERY)] + [(q, q) for q in store.get("marcas", queries)]
+        consultas = [(q, q) for q in store.get("marcas", queries)]
+        if store.get("control", True):
+            consultas.insert(0, ("__control__", CONTROL_QUERY))
+        fallos_detalle = []
+        fallos_seguidos = 0
+        omitidas = set()
+        pausa_detalle = False
         detalle_cache, n_tienda, por_consulta = {}, 0, {}
 
         for etiqueta, q in consultas:
@@ -1071,12 +1075,23 @@ def _run_sync(config_path, max_items, headful, detalle, max_detalle, salida,
                     # (Magento GraphQL ya trae descripción, pero no marca ni "Información adicional")
                     u = p["url"]
                     if u not in detalle_cache:
-                        if max_detalle and len(detalle_cache) >= max_detalle:
+                        if pausa_detalle or (max_detalle and len(detalle_cache) >= max_detalle):
+                            omitidas.add(u)
                             continue
-                        detalle_cache[u] = obtener_detalle(session, u, get_renderer)
+                        resultado = obtener_detalle(session, u)
                         time.sleep(0.4)
-                    if detalle_cache[u].get("http") != 200:
-                        raise RuntimeError(f"Detalle incompleto para {u}")
+                        if resultado.get("http") != 200 or resultado.get("error"):
+                            fallos_detalle.append({"url": u, **resultado})
+                            logging.warning("Detalle omitido %s: %s", u, resultado)
+                            fallos_seguidos += 1
+                            # Ante rechazo sostenido, dejar de solicitar detalles de esta tienda.
+                            pausa_detalle = fallos_seguidos >= 3 or resultado.get("http") == 429
+                            detalle_cache[u] = None
+                        else:
+                            fallos_seguidos = 0
+                            detalle_cache[u] = resultado
+                    if detalle_cache[u] is None:
+                        continue
                     p["detalle"] = detalle_cache[u]
                     if not p.get("marca"):
                         p["marca"] = marca_desde_detalle(p["detalle"])
@@ -1107,7 +1122,10 @@ def _run_sync(config_path, max_items, headful, detalle, max_detalle, salida,
 
         if n_tienda == por_consulta.get("__control__", 0):
             raise RuntimeError("Sin registros, revisar conectividad y selectores")
-        return dict(plataforma=plat, registros=n_tienda, por_consulta=por_consulta)
+        return dict(plataforma=plat, registros=n_tienda, por_consulta=por_consulta,
+                    detalles_solicitados=len(detalle_cache), detalles_fallidos=len(fallos_detalle),
+                    detalles_omitidos=len(omitidas), pausa_detalle=pausa_detalle,
+                    errores_detalle=fallos_detalle)
 
     try:
         return procesar(stores, extraer, salida, remoto, lote, inicio, job_run_id)
